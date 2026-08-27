@@ -1,0 +1,12 @@
+{$OTW_ACME_GLOBAL:}
+:80 {
+	root * /srv/www
+	try_files {path} /index.html
+	handle /api/* {
+		reverse_proxy core:8080
+	}
+	handle /ws/* {
+		reverse_proxy core:8080
+	}
+	file_server
+}

@@ -1,0 +1,69 @@
+name: invest-otw
+
+services:
+  caddy:
+    image: opentraderworld/otw-caddy:0.0.8
+    restart: unless-stopped
+    depends_on:
+      core:
+        condition: service_started
+      frontend:
+        condition: service_completed_successfully
+    environment:
+      OTW_DOMAIN: ":80"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - web-assets:/srv/www:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    labels:
+      - traefik.enable=true
+      - "traefik.http.routers.invest-otw.rule=Host(`otw.araz.eu`)"
+      - "traefik.http.routers.invest-otw.entryPoints=http"
+      - "traefik.http.services.invest-otw.loadbalancer.server.port=80"
+
+  frontend:
+    image: opentraderworld/otw-frontend:0.0.8
+    volumes:
+      - web-assets:/www
+
+  core:
+    image: opentraderworld/otw-core:0.0.8
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      OTW_CORE_HOST: 0.0.0.0
+      OTW_CORE_PORT: "8080"
+      OTW_LOG: ${OTW_LOG:-info}
+      DATABASE_URL: ${DATABASE_URL}
+      OTW_UPLOAD_DIR: /data/uploads
+      OTW_SECRET_KEY: ${OTW_SECRET_KEY}
+      OTW_ADMIN_USER: ${OTW_ADMIN_USER:-}
+      OTW_ADMIN_PASSWORD: ${OTW_ADMIN_PASSWORD:-}
+      FINDB_ARCHIVE_VERSION: ${FINDB_ARCHIVE_VERSION:-findb-data}
+    volumes:
+      - uploads:/data/uploads
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-otw}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-opentraderworld}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-otw} -d ${POSTGRES_DB:-opentraderworld}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  postgres-data:
+  uploads:
+  web-assets:
+  caddy-data:
+  caddy-config:
