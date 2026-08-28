@@ -16,6 +16,9 @@
 #     stays alive (tail -f /dev/null) because `up -d` +
 #     service_completed_successfully raced on the fast exit during the first
 #     Coolify deploy ("No such container" daemon error).
+#   - Caddy's Caddyfile is generated at container start (command override):
+#     Coolify mangles file-level bind mounts from the repo, so no Caddyfile
+#     file is committed for the caddy service.
 #   - network.env / dns.env are committed with Coolify-topology defaults.
 #     core may rewrite them at runtime via Settings → Network (writable
 #     bind); a re-deploy resets them to the committed values.
@@ -34,8 +37,29 @@ services:
         condition: service_started
     environment:
       OTW_DOMAIN: ":80"
+    # The image is stock caddy:2-alpine (+DNS plugins) with no OTW Caddyfile, and
+    # Coolify mangles file-level bind mounts from the repo (materializes the source
+    # path as a directory), so the Caddyfile is generated at container start.
+    # Plain-HTTP :80 site only — Coolify's Traefik terminates TLS in front of us.
+    command:
+      - sh
+      - -c
+      - |
+        cat > /etc/caddy/Caddyfile <<'EOF'
+        :80 {
+          root * /srv/www
+          try_files {path} /index.html
+          handle /api/* {
+            reverse_proxy core:8080
+          }
+          handle /ws/* {
+            reverse_proxy core:8080
+          }
+          file_server
+        }
+        EOF
+        exec caddy run --config /etc/caddy/Caddyfile
     volumes:
-      - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - web-assets:/srv/www:ro
       - caddy-data:/data
       - caddy-config:/config
