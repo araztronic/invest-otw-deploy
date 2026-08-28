@@ -41,21 +41,25 @@ services:
     # Coolify mangles file-level bind mounts from the repo (materializes the source
     # path as a directory), so the Caddyfile is generated at container start.
     # Plain-HTTP :80 site only — Coolify's Traefik terminates TLS in front of us.
+    # `handle` blocks come BEFORE try_files: try_files would rewrite /api/* to
+    # /index.html and short-circuit the route.
     command:
       - sh
       - -c
       - |
         cat > /etc/caddy/Caddyfile <<'EOF'
         :80 {
-          root * /srv/www
-          try_files {path} /index.html
           handle /api/* {
             reverse_proxy core:8080
           }
           handle /ws/* {
             reverse_proxy core:8080
           }
-          file_server
+          handle {
+            root * /srv/www
+            try_files {path} /index.html
+            file_server
+          }
         }
         EOF
         exec caddy run --config /etc/caddy/Caddyfile
