@@ -1,6 +1,29 @@
+# OpenTraderWorld — Coolify deployment compose (invest-otw)
+#
+# Adapted from upstream G-OTW/OpenTraderWorld (pinned v0.0.8) for Coolify.
+# Deployed from the araztronic/invest-otw-deploy repo (main branch).
+#
+# Differences vs upstream:
+#   - Images pinned to 0.0.8, pulled from Docker Hub (no build blocks).
+#   - dns-proxy dropped (Coolify's Traefik owns TLS/ACME).
+#   - Caddy is the INTERNAL reverse proxy only (port 80, no published host
+#     ports); Coolify's Traefik terminates public HTTPS for otw.araz.eu and
+#     routes to Caddy (traefik labels below).
+#   - Secrets (DATABASE_URL, OTW_SECRET_KEY, POSTGRES_PASSWORD,
+#     SESSION_SECRET, OTW_ADMIN_*) come from Coolify environment variables —
+#     never hardcode them here.
+#   - frontend is a one-shot asset publisher upstream; here it publishes then
+#     stays alive (tail -f /dev/null) because `up -d` +
+#     service_completed_successfully raced on the fast exit during the first
+#     Coolify deploy ("No such container" daemon error).
+#   - network.env / dns.env are committed with Coolify-topology defaults.
+#     core may rewrite them at runtime via Settings → Network (writable
+#     bind); a re-deploy resets them to the committed values.
+
 name: invest-otw
 
 services:
+  # ── Internal reverse proxy: serves the SPA from web-assets, proxies /api to core ─
   caddy:
     image: opentraderworld/otw-caddy:0.0.8
     restart: unless-stopped
@@ -8,7 +31,7 @@ services:
       core:
         condition: service_started
       frontend:
-        condition: service_completed_successfully
+        condition: service_started
     environment:
       OTW_DOMAIN: ":80"
     volumes:
@@ -16,17 +39,31 @@ services:
       - web-assets:/srv/www:ro
       - caddy-data:/data
       - caddy-config:/config
+    # Coolify Traefik: public edge for otw.araz.eu -> Caddy :80 (internal).
     labels:
       - traefik.enable=true
-      - "traefik.http.routers.invest-otw.rule=Host(`otw.araz.eu`)"
-      - "traefik.http.routers.invest-otw.entryPoints=http"
+      - "traefik.http.routers.invest-otw-http.rule=Host(`otw.araz.eu`)"
+      - "traefik.http.routers.invest-otw-http.entryPoints=http"
+      - "traefik.http.routers.invest-otw-http.middlewares=invest-otw-redirect"
+      - "traefik.http.middlewares.invest-otw-redirect.redirectscheme.scheme=https"
+      - "traefik.http.routers.invest-otw-https.rule=Host(`otw.araz.eu`)"
+      - "traefik.http.routers.invest-otw-https.entryPoints=https"
+      - "traefik.http.routers.invest-otw-https.tls=true"
+      - "traefik.http.routers.invest-otw-https.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.invest-otw-https.service=invest-otw"
       - "traefik.http.services.invest-otw.loadbalancer.server.port=80"
 
+  # ── Static frontend: publishes the prebuilt SPA into web-assets, then stays alive ─
   frontend:
     image: opentraderworld/otw-frontend:0.0.8
+    restart: unless-stopped
+    # Upstream CMD is the same publish one-shot; the trailing `tail` keeps the
+    # container running so Coolify's orchestration never races its exit.
+    command: ["sh", "-c", "rm -rf /www/* /www/.[!.]* 2>/dev/null; cp -r /publish/build/. /www/ && echo 'frontend assets published to /www' && tail -f /dev/null"]
     volumes:
       - web-assets:/www
 
+  # ── Core: Rust/Axum orchestrator + API ────────────────────────────────────────
   core:
     image: opentraderworld/otw-core:0.0.8
     restart: unless-stopped
@@ -39,13 +76,23 @@ services:
       OTW_LOG: ${OTW_LOG:-info}
       DATABASE_URL: ${DATABASE_URL}
       OTW_UPLOAD_DIR: /data/uploads
+      OTW_NETWORK_ENV: /config/network.env
+      OTW_DNS_ENV: /config/dns.env
       OTW_SECRET_KEY: ${OTW_SECRET_KEY}
       OTW_ADMIN_USER: ${OTW_ADMIN_USER:-}
       OTW_ADMIN_PASSWORD: ${OTW_ADMIN_PASSWORD:-}
+      FINDB_ARCHIVE_URL: ${FINDB_ARCHIVE_URL:-}
       FINDB_ARCHIVE_VERSION: ${FINDB_ARCHIVE_VERSION:-findb-data}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      DOC_SUBMISSION_TOKEN: ${DOC_SUBMISSION_TOKEN:-}
     volumes:
       - uploads:/data/uploads
+      - ./network.env:/config/network.env
+      - ./dns.env:/config/dns.env
+    expose:
+      - "8080"
 
+  # ── PostgreSQL (durable data) ──────────────────────────────────────────────────
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
