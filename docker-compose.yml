@@ -24,6 +24,8 @@
 #     bind); a re-deploy resets them to the committed values.
 #   - core joins Coolify's external network in addition to the project network
 #     so it can reach private services such as invest-openbb-mcp.
+#   - core uses the unique otw-postgres alias because Coolify's shared network
+#     also contains a postgres alias for Coolify's own database.
 
 name: invest-otw
 
@@ -129,6 +131,10 @@ services:
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
+    networks:
+      default:
+        aliases:
+          - otw-postgres
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-otw}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
